@@ -519,6 +519,8 @@ window.isMeaningfullyDifferentPoiName = function(name, address) {
   .call-card-hdr { background: #0F0E06; padding: 0.7rem 1rem; display: flex; align-items: center; gap: 8px; }
   .call-card-num { color: #C8A532; font-weight: 700; font-size: 15px; }
   .call-card-time { color: #7A6830; font-size: 12px; margin-left: auto; }
+  .call-del-btn { background: none; border: none; color: #7A6830; font-size: 17px; cursor: pointer; padding: 2px 4px; line-height: 1; border-radius: 6px; }
+  .call-del-btn:hover { color: #FF8A65; background: rgba(255,138,101,0.12); }
   .call-urgent-tag { background: #E03000; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 1px; padding: 2px 7px; border-radius: 4px; }
   .call-card-body { padding: 0.9rem 1rem 1rem; background: #FDFBF0; }
   .call-line { font-size: 13.5px; color: #1A1400; line-height: 1.5; margin-bottom: 3px; word-break: break-word; }
@@ -4158,6 +4160,30 @@ function addReplyCleanup(updates, call) {
   });
 }
 
+// Delete a call quietly: off the board, nothing posted to WhatsApp. It goes to
+// "Recently cleared calls" (marked deleted) so it can still be reopened.
+window.callDelete = async function(id) {
+  var call = window._activeCalls[id];
+  if (!call) return;
+  if (!confirm('Delete ' + callLabel(call) + '?\nNothing will be sent to WhatsApp. You can still reopen it from Recently cleared calls.')) return;
+  setCardBusy(id, true);
+  try {
+    var history = Object.assign({}, call, { clearedAt: Date.now(), deleted: true });
+    delete history.autoPush;
+    var updates = {};
+    updates['callHistory/' + id + '_' + call.createdAt] = history;
+    updates['activeCalls/' + id] = null;
+    addReplyCleanup(updates, call);
+    await update(ref(db), updates);
+    showToast('\u2713 ' + callLabel(call) + ' deleted (nothing sent)');
+    if (clearedOpen) loadCleared();
+  } catch (e) {
+    console.warn('Could not delete call:', e);
+    showToast('Could not delete \u2014 check connection');
+    setCardBusy(id, false);
+  }
+};
+
 window.callClear = async function(id, alreadyConfirmed) {
   var call = window._activeCalls[id];
   if (!call) return;
@@ -4237,6 +4263,7 @@ function renderActiveCalls() {
         '<span class="call-card-num">' + escapeHtml(callLabel(call)) + '</span>' +
         (awaitHtml ? '<span class="call-await-tag"><i class="ti ti-hourglass"></i> Awaiting reply</span>' : '') +
         '<span class="call-card-time">' + escapeHtml(formatTime(call.createdAt)) + '</span>' +
+        '<button type="button" class="call-del-btn" title="Delete call (nothing is sent to WhatsApp)" onclick="window.callDelete(\'' + id + '\')"><i class="ti ti-trash"></i></button>' +
       '</div>' +
       '<div class="call-card-body">' +
         awaitHtml +
@@ -4753,7 +4780,7 @@ async function loadCleared() {
       var c = all[k];
       var when = c.clearedAt ? new Date(c.clearedAt) : null;
       var whenTxt = when ? ((when.toDateString() === new Date().toDateString() ? '' : (when.getMonth() + 1) + '/' + when.getDate() + ' ') + formatTime(c.clearedAt)) : '';
-      return '<div class="cleared-row"><div class="info"><b>' + escapeHtml(callLabel(c)) + '</b> <small style="color:#9A8050">cleared ' + escapeHtml(whenTxt) + '</small>' +
+      return '<div class="cleared-row"><div class="info"><b>' + escapeHtml(callLabel(c)) + '</b> <small style="color:#9A8050">' + (c.deleted ? 'deleted ' : 'cleared ') + escapeHtml(whenTxt) + '</small>' +
         '<span>' + escapeHtml(c.nature || '') + (c.location ? ' \u00B7 ' + escapeHtml(c.location) : '') + '</span></div>' +
         '<button type="button" onclick="window.reopenCall(\'' + escapeHtml(k) + '\', this)">Reopen</button></div>';
     }).join('');
@@ -4769,6 +4796,7 @@ window.reopenCall = async function(histKey, btn) {
   if (btn) btn.disabled = true;
   var call = Object.assign({}, c);
   delete call.clearedAt;
+  delete call.deleted;
   delete call.autoPush;
   var updates = {};
   updates['activeCalls/' + id] = call;
